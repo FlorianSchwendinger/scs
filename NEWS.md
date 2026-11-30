@@ -1,4 +1,4 @@
-# scs 3.3.2.1
+# scs 3.3.3-1
 
 - Fix a segfault in the tests on CRAN's r-oldrel-macos-arm64: the calls
   to the LAPACK/BLAS routines `dsyevr`, `zheev`, `dsyrk` and `zherk` now
