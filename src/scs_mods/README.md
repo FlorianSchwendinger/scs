@@ -27,3 +27,13 @@ every submodule bump.
    Without this the shared object fails to load on every R built with the
    internal LAPACK, for example CRAN's Windows machines. The real PSD cone
    keeps `dsyevr`, which R provides.
+
+4. `cones.c`: the calls to the LAPACK/BLAS routines with character
+   arguments (`dsyevr`, `zheev`, `dsyrk`, `zherk`) and their prototypes
+   gain the hidden Fortran character-length arguments (`FCONE` in
+   "Writing R Extensions", 6.6.1), one `FC_LEN_T` per character argument,
+   via the macros `SCS_FCLEN` / `SCS_FCONE` (`FC_LEN_T` comes from
+   `Rconfig.h`). Upstream omits them, which is undefined behaviour and the
+   suspected cause of the segfault in `test_problems.R` on CRAN's
+   r-oldrel-macos-arm64. The spectral cone routines (`dsyev`, `dgesvd`)
+   are not built (`USE_SPECTRAL_CONES = 0`) and are left alone.
