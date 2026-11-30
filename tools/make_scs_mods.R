@@ -145,6 +145,143 @@ cones <- edit_fixed(
     sep = "\n"),
   expect = 1L, label = "M3c", file = "cones.c"
 )
+
+## 4. cones.c: Fortran hidden character-length arguments ---------------------
+## A Fortran routine with CHARACTER arguments takes one hidden length argument
+## per character argument after its regular ones; "Writing R Extensions"
+## (section 6.6.1) requires C callers to pass them (FCONE). Upstream omits
+## them. Omitting them is undefined behaviour: the callee reads, and with
+## sibling calls may write, stack slots the caller never set up. This is the
+## suspected cause of the segfault on CRAN's r-oldrel-macos-arm64 (where the
+## 9th and later arguments of these routines are passed on the stack).
+## Applies to the routines compiled into the package (dsyevr, zheev, dsyrk,
+## zherk); the spectral cone routines (dsyev, dgesvd) are not built
+## (USE_SPECTRAL_CONES = 0) and are left alone. Runs after M3, so the zheev
+## text is the one M3 wrote.
+cones <- edit_fixed(
+  cones,
+  from = '#include "scs_blas.h" /* contains BLAS(X) macros and type info */',
+  to = paste(
+    '#include "scs_blas.h" /* contains BLAS(X) macros and type info */',
+    '',
+    '/* R package: Fortran hidden character-length arguments ("Writing R',
+    ' * Extensions", 6.6.1). Each LAPACK/BLAS routine below that takes CHARACTER',
+    ' * arguments gets one FC_LEN_T length per character argument, after its',
+    ' * regular arguments. Rconfig.h defines FC_LEN_T. */',
+    '#include <stddef.h>',
+    '#ifdef R_LANG',
+    '#include <Rconfig.h>',
+    '#endif',
+    '#ifdef FC_LEN_T',
+    '#define SCS_FCLEN , FC_LEN_T',
+    '#define SCS_FCONE , (FC_LEN_T)1',
+    '#else',
+    '#define SCS_FCLEN',
+    '#define SCS_FCONE',
+    '#endif',
+    sep = "\n"),
+  expect = 1L, label = "M4a", file = "cones.c"
+)
+## prototypes
+cones <- edit_fixed(
+  cones,
+  from = paste(
+    '                 blas_int *isuppz, scs_float *work, blas_int *lwork,',
+    '                 blas_int *iwork, blas_int *liwork, blas_int *info);',
+    sep = "\n"),
+  to = paste(
+    '                 blas_int *isuppz, scs_float *work, blas_int *lwork,',
+    '                 blas_int *iwork, blas_int *liwork, blas_int *info',
+    '                 SCS_FCLEN SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M4b", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = paste(
+    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork,',
+    '                 scs_float *rwork, blas_int *info);',
+    sep = "\n"),
+  to = paste(
+    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork,',
+    '                 scs_float *rwork, blas_int *info SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M4c", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = paste(
+    '                const blas_int *lda, const scs_float *beta, scs_float *c,',
+    '                const blas_int *ldc);',
+    sep = "\n"),
+  to = paste(
+    '                const blas_int *lda, const scs_float *beta, scs_float *c,',
+    '                const blas_int *ldc SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M4d", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = paste(
+    '                 const scs_float *beta, SCS_BLAS_COMPLEX_TYPE *c,',
+    '                 const blas_int *ldc);',
+    sep = "\n"),
+  to = paste(
+    '                 const scs_float *beta, SCS_BLAS_COMPLEX_TYPE *c,',
+    '                 const blas_int *ldc SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M4e", file = "cones.c"
+)
+## calls
+cones <- edit_fixed(
+  cones,
+  from = '                &wkopt, &neg_one, &iwkopt, &neg_one, &info);',
+  to = '                &wkopt, &neg_one, &iwkopt, &neg_one, &info SCS_FCONE SCS_FCONE\n                SCS_FCONE);',
+  expect = 1L, label = "M4f", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = '              &w->liwork, &info);',
+  to = '              &w->liwork, &info SCS_FCONE SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M4g", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = '                &neg_one, &lrwork_opt, &info);',
+  to = '                &neg_one, &lrwork_opt, &info SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M4h", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = '              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info);',
+  to = paste(
+    '              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info',
+    '              SCS_FCONE SCS_FCONE);',
+    sep = "\n"),
+  expect = 1L, label = "M4i", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = '             &zero, w->Xs, &nb);',
+  to = '             &zero, w->Xs, &nb SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M4j", file = "cones.c"
+)
+cones <- edit_fixed(
+  cones,
+  from = '              SCS_BLAS_COMPLEX_CAST(w->cXs), &nb);',
+  to = '              SCS_BLAS_COMPLEX_CAST(w->cXs), &nb SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M4k", file = "cones.c"
+)
+## Guard: every call in cones.c to a routine with character arguments that
+## the package compiles must now pass the lengths, in its prototype and at
+## every call site.
+n_calls <- sum(vapply(c("BLAS(syevr)(", "BLASC(heev)(", "BLAS(syrk)(", "BLASC(herk)("),
+                      function(fn) count_fixed(cones, fn), integer(1)))
+n_done <- count_fixed(cones, "SCS_FCLEN);") + count_fixed(cones, "SCS_FCONE);")
+if (n_calls != n_done) {
+  stop("DRIFT [M4]: ", n_calls, " prototypes/calls of dsyevr/zheev/dsyrk/zherk ",
+       "in cones.c but ", n_done, " pass hidden lengths")
+}
 write_mod(cones, "src/cones.c")
 
 ## Guard: no bare printf in any file the static archive compiles -------------

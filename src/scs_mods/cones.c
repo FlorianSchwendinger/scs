@@ -11,6 +11,22 @@
 #include "linalg.h"
 #include "scs.h"
 #include "scs_blas.h" /* contains BLAS(X) macros and type info */
+
+/* R package: Fortran hidden character-length arguments ("Writing R
+ * Extensions", 6.6.1). Each LAPACK/BLAS routine below that takes CHARACTER
+ * arguments gets one FC_LEN_T length per character argument, after its
+ * regular arguments. Rconfig.h defines FC_LEN_T. */
+#include <stddef.h>
+#ifdef R_LANG
+#include <Rconfig.h>
+#endif
+#ifdef FC_LEN_T
+#define SCS_FCLEN , FC_LEN_T
+#define SCS_FCONE , (FC_LEN_T)1
+#else
+#define SCS_FCLEN
+#define SCS_FCONE
+#endif
 #include "util.h"
 
 #include <float.h>
@@ -91,24 +107,25 @@ void BLAS(syevr)(const char *jobz, const char *range, const char *uplo,
                  scs_float *vu, blas_int *il, blas_int *iu, scs_float *abstol,
                  blas_int *m, scs_float *w, scs_float *z, blas_int *ldz,
                  blas_int *isuppz, scs_float *work, blas_int *lwork,
-                 blas_int *iwork, blas_int *liwork, blas_int *info);
+                 blas_int *iwork, blas_int *liwork, blas_int *info
+                 SCS_FCLEN SCS_FCLEN SCS_FCLEN);
 
 /* R package: zheev instead of zheevr (R's LAPACK has no zheevr) */
 void BLASC(heev)(const char *jobz, const char *uplo, blas_int *n,
                  SCS_BLAS_COMPLEX_TYPE *a, blas_int *lda, scs_float *w,
                  SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork,
-                 scs_float *rwork, blas_int *info);
+                 scs_float *rwork, blas_int *info SCS_FCLEN SCS_FCLEN);
 
 void BLAS(syrk)(const char *uplo, const char *trans, const blas_int *n,
                 const blas_int *k, const scs_float *alpha, const scs_float *a,
                 const blas_int *lda, const scs_float *beta, scs_float *c,
-                const blas_int *ldc);
+                const blas_int *ldc SCS_FCLEN SCS_FCLEN);
 
 void BLASC(herk)(const char *uplo, const char *trans, const blas_int *n,
                  const blas_int *k, const scs_float *alpha,
                  const SCS_BLAS_COMPLEX_TYPE *a, const blas_int *lda,
                  const scs_float *beta, SCS_BLAS_COMPLEX_TYPE *c,
-                 const blas_int *ldc);
+                 const blas_int *ldc SCS_FCLEN SCS_FCLEN);
 
 void BLAS(scal)(const blas_int *n, const scs_float *sa, scs_float *sx,
                 const blas_int *incx);
@@ -1439,7 +1456,8 @@ static scs_int set_up_cone_work_spaces(ScsConeWork *c, const ScsCone *k) {
   if (real_mats) {
     BLAS(syevr)("V", "A", "L", &n_max_real, w0->Xs, &n_max_real, &d_f, &d_f,
                 &d_i, &d_i, &abstol, &m, w0->e, w0->Z, &n_max_real, w0->isuppz,
-                &wkopt, &neg_one, &iwkopt, &neg_one, &info);
+                &wkopt, &neg_one, &iwkopt, &neg_one, &info SCS_FCONE SCS_FCONE
+                SCS_FCONE);
 
     if (info != 0) {
       scs_printf("FATAL: syevr workspace query failure, info = %li\n",
@@ -1484,7 +1502,7 @@ static scs_int set_up_cone_work_spaces(ScsConeWork *c, const ScsCone *k) {
     /* R package: zheev workspace query; rwork is not touched by a query */
     BLASC(heev)("V", "L", &n_max_csd, SCS_BLAS_COMPLEX_CAST(w0->cXs),
                 &n_max_csd, w0->e, SCS_BLAS_COMPLEX_CAST(&lcwork_opt),
-                &neg_one, &lrwork_opt, &info);
+                &neg_one, &lrwork_opt, &info SCS_FCONE SCS_FCONE);
     /* zheev needs rwork of length max(1, 3n - 2); it lives in w0->work */
     lrwork_opt = (scs_float)MAX(1, 3 * n_max_csd - 2);
 
@@ -1652,7 +1670,7 @@ static scs_int proj_semi_definite_cone(scs_float *X, const scs_int n,
   /* Solve Eigenproblem: Xs = Z * diag(e) * Z' */
   BLAS(syevr)("V", "A", "L", &nb, w->Xs, &nb, &d_f, &d_f, &d_i, &d_i, &abstol,
               &m, w->e, w->Z, &nb, w->isuppz, w->work, &w->lwork, w->iwork,
-              &w->liwork, &info);
+              &w->liwork, &info SCS_FCONE SCS_FCONE SCS_FCONE);
   /* info < 0: bad argument. info > 0: no convergence. Either way there is no
    * eigendecomposition to project with, so fail (the caller reports it: this
    * may run in a PSD thread, which must not print). */
@@ -1678,7 +1696,7 @@ static scs_int proj_semi_definite_cone(scs_float *X, const scs_int n,
   /* Reconstruct Xs = Z * Z' */
   ncols_z = (blas_int)(n - first_idx);
   BLAS(syrk)("Lower", "NoTrans", &nb, &ncols_z, &one, &w->Z[first_idx * n], &nb,
-             &zero, w->Xs, &nb);
+             &zero, w->Xs, &nb SCS_FCONE SCS_FCONE);
 
   /* Rescale diagonals by 1/sqrt(2) */
   BLAS(scal)(&nb, &sqrt2_inv, w->Xs, &nb_p1);
@@ -1751,7 +1769,8 @@ static scs_int proj_complex_semi_definite_cone(scs_float *X, const scs_int n,
    * back in cXs; copy them to cZ where the reconstruction expects them. */
   (void)d_f; (void)d_i; (void)abstol; (void)m;
   BLASC(heev)("V", "L", &nb, SCS_BLAS_COMPLEX_CAST(w->cXs), &nb, w->e,
-              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info);
+              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info
+              SCS_FCONE SCS_FCONE);
   if (info == 0)
     memcpy(w->cZ, w->cXs, (size_t)n * (size_t)n * sizeof(scs_complex_float));
   /* info != 0: no eigendecomposition, so fail (see the real case) */
@@ -1779,7 +1798,7 @@ static scs_int proj_complex_semi_definite_cone(scs_float *X, const scs_int n,
   ncols_z = (blas_int)(n - first_idx);
   BLASC(herk)("Lower", "NoTrans", &nb, &ncols_z, &one,
               SCS_BLAS_COMPLEX_CAST(&w->cZ[first_idx * n]), &nb, &zero,
-              SCS_BLAS_COMPLEX_CAST(w->cXs), &nb);
+              SCS_BLAS_COMPLEX_CAST(w->cXs), &nb SCS_FCONE SCS_FCONE);
 
   /* Rescale diagonals */
   BLASC(scal)(&nb, SCS_BLAS_COMPLEX_CAST(&csqrt2_inv),
