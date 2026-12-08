@@ -4,7 +4,7 @@ These modifications are against [scs 3.3.2](https://github.com/cvxgrp/scs/tree/3
 (commit `f0036c3a`), the tag `src/scs` points to. `src/Makevars` and
 `src/Makevars.win` copy the files in this directory over the upstream tree
 before `libscsdir.a` is built; the submodule itself is never committed in
-modified form. `tools/make_scs_mods.R` regenerates both files from the pristine
+modified form. `tools/make_scs_mods.R` regenerates these files from the pristine
 submodule and stops if upstream changed the text it edits, so run it after
 every submodule bump.
 
@@ -37,3 +37,10 @@ every submodule bump.
    suspected cause of the segfault in `test_problems.R` on CRAN's
    r-oldrel-macos-arm64. The spectral cone routines (`dsyev`, `dgesvd`)
    are not built (`USE_SPECTRAL_CONES = 0`) and are left alone.
+
+5. `aa.c`: the same change as 4 for Anderson acceleration, which calls
+   LAPACK/BLAS on every accelerated solve: the prototypes and calls of the
+   routines with character arguments (`dgemv`, `dgetrs`, `dtrsv`, `dtrmv`,
+   `dormqr`) gain the hidden lengths, with the same macros. On webR, where
+   R's BLAS/LAPACK take the hidden lengths and the linker checks function
+   signatures, the package does not link without them.
