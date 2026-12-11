@@ -284,6 +284,164 @@ if (n_calls != n_done) {
 }
 write_mod(cones, "src/cones.c")
 
+## 5. aa.c: Fortran hidden character-length arguments ------------------------
+## The same omission as in 4, in Anderson acceleration (aa.c), which calls
+## LAPACK/BLAS on every accelerated solve when USE_LAPACK is defined. The
+## routines with CHARACTER arguments are dgemv, dgetrs, dtrsv, dtrmv and
+## dormqr; the others aa.c uses (dnrm2, daxpy, dscal, dgesv, dgeqp3) have
+## none. On webR these five are link errors ("function signature mismatch"),
+## since R's BLAS/LAPACK there are built with the hidden lengths and wasm-ld
+## checks signatures.
+aa <- read_upstream("src/aa.c")
+aa <- edit_fixed(
+  aa,
+  from = '#include "scs_blas.h"',
+  to = paste(
+    '#include "scs_blas.h"',
+    '',
+    '/* R package: Fortran hidden character-length arguments ("Writing R',
+    ' * Extensions", 6.6.1). Each LAPACK/BLAS routine below that takes CHARACTER',
+    ' * arguments gets one FC_LEN_T length per character argument, after its',
+    ' * regular arguments. Rconfig.h defines FC_LEN_T. */',
+    '#include <stddef.h>',
+    '#ifdef R_LANG',
+    '#include <Rconfig.h>',
+    '#endif',
+    '#ifdef FC_LEN_T',
+    '#define SCS_FCLEN , FC_LEN_T',
+    '#define SCS_FCONE , (FC_LEN_T)1',
+    '#else',
+    '#define SCS_FCLEN',
+    '#define SCS_FCONE',
+    '#endif',
+    sep = "\n"),
+  expect = 1L, label = "M5a", file = "aa.c"
+)
+## prototypes
+aa <- edit_fixed(                                    # dgemv: trans
+  aa,
+  from = paste(
+    '                const aa_float *x, const blas_int *incx, const aa_float *beta,',
+    '                aa_float *y, const blas_int *incy);',
+    sep = "\n"),
+  to = paste(
+    '                const aa_float *x, const blas_int *incx, const aa_float *beta,',
+    '                aa_float *y, const blas_int *incy SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M5b", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dgetrs: trans
+  aa,
+  from = '                 aa_float *b, const blas_int *ldb, blas_int *info);',
+  to = '                 aa_float *b, const blas_int *ldb, blas_int *info SCS_FCLEN);',
+  expect = 1L, label = "M5c", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dtrsv, dtrmv: uplo, trans, diag
+  aa,
+  from = paste(
+    '                const blas_int *n, const aa_float *a, const blas_int *lda,',
+    '                aa_float *x, const blas_int *incx);',
+    sep = "\n"),
+  to = paste(
+    '                const blas_int *n, const aa_float *a, const blas_int *lda,',
+    '                aa_float *x, const blas_int *incx SCS_FCLEN SCS_FCLEN',
+    '                SCS_FCLEN);',
+    sep = "\n"),
+  expect = 2L, label = "M5d", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dormqr: side, trans
+  aa,
+  from = paste(
+    '                 const blas_int *ldc, aa_float *work, const blas_int *lwork,',
+    '                 blas_int *info);',
+    sep = "\n"),
+  to = paste(
+    '                 const blas_int *ldc, aa_float *work, const blas_int *lwork,',
+    '                 blas_int *info SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M5e", file = "aa.c"
+)
+## calls
+aa <- edit_fixed(                                    # dgemv in relax()
+  aa,
+  from = '   a->x_work, &one);',
+  to = '   a->x_work, &one SCS_FCONE);',
+  expect = 1L, label = "M5f", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dgemv, refinement residual
+  aa,
+  from = '             a->gamma_red, &one, &onef, a->ir_res, &one);',
+  to = '             a->gamma_red, &one, &onef, a->ir_res, &one SCS_FCONE);',
+  expect = 1L, label = "M5g", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dgemv, f -= D gamma
+  aa,
+  from = paste(
+    '  ("NoTrans", &bdim, &blen, &neg_onef, a->D, &bdim, gamma, &one, &onef, f,',
+    '   &one);',
+    sep = "\n"),
+  to = paste(
+    '  ("NoTrans", &bdim, &blen, &neg_onef, a->D, &bdim, gamma, &one, &onef, f,',
+    '   &one SCS_FCONE);',
+    sep = "\n"),
+  expect = 1L, label = "M5h", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dgetrs, refinement solve
+  aa,
+  from = '             &brank, &info);',
+  to = '             &brank, &info SCS_FCONE);',
+  expect = 1L, label = "M5i", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dtrsv, R u = c_top
+  aa,
+  from = '                 &aug_rows, a->gamma_red, &one);',
+  to = '                 &aug_rows, a->gamma_red, &one SCS_FCONE SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M5j", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dtrmv + dtrsv, refinement
+  aa,
+  from = '                     &aug_rows, a->ir_res, &one);',
+  to = '                     &aug_rows, a->ir_res, &one SCS_FCONE SCS_FCONE SCS_FCONE);',
+  expect = 2L, label = "M5k", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dormqr, Q' c_aug
+  aa,
+  from = '     a->c_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info);',
+  to = '     a->c_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M5l", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dormqr, Q' B_aug
+  aa,
+  from = '       a->tau, a->B_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info);',
+  to = paste(
+    '       a->tau, a->B_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info',
+    '       SCS_FCONE SCS_FCONE);',
+    sep = "\n"),
+  expect = 1L, label = "M5m", file = "aa.c"
+)
+aa <- edit_fixed(                                    # dormqr workspace queries
+  aa,
+  from = '         a->c_aug, &b_aug, &q_ormqr_c, &b_neg_one, &info_q);',
+  to = '         a->c_aug, &b_aug, &q_ormqr_c, &b_neg_one, &info_q SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M5n", file = "aa.c"
+)
+aa <- edit_fixed(
+  aa,
+  from = '         a->B_aug, &b_aug, &q_ormqr_b, &b_neg_one, &info_q);',
+  to = '         a->B_aug, &b_aug, &q_ormqr_b, &b_neg_one, &info_q SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M5o", file = "aa.c"
+)
+## Guard: as for cones.c, every prototype and call of these five routines
+## must now pass the lengths.
+n_calls <- sum(vapply(c("BLAS(gemv)", "BLAS(getrs)", "BLAS(trsv)", "BLAS(trmv)", "BLAS(ormqr)"),
+                      function(fn) count_fixed(aa, fn), integer(1)))
+n_done <- count_fixed(aa, "SCS_FCLEN);") + count_fixed(aa, "SCS_FCONE);")
+if (n_calls != n_done) {
+  stop("DRIFT [M5]: ", n_calls, " prototypes/calls of dgemv/dgetrs/dtrsv/dtrmv/dormqr ",
+       "in aa.c but ", n_done, " pass hidden lengths")
+}
+write_mod(aa, "src/aa.c")
+
 ## Guard: no bare printf in any file the static archive compiles -------------
 ## (output must go through scs_printf, which is Rprintf under R_LANG)
 compiled <- c(
@@ -310,7 +468,7 @@ if (length(hits)) {
 cat(sprintf("%-4s bare printf guard clean (%d files)\n", "G", length(compiled)))
 
 ## Show the result as a diff against upstream (review aid; not stored) -------
-for (f in c("scs.mk", "src/cones.c")) {
+for (f in c("scs.mk", "src/cones.c", "src/aa.c")) {
   d <- suppressWarnings(system2("diff", c("-u", file.path(scs_root, f),
                                           file.path(mods_dir, basename(f))),
                                 stdout = TRUE, stderr = FALSE))

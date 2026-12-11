@@ -4,6 +4,8 @@
   to the LAPACK/BLAS routines `dsyevr`, `zheev`, `dsyrk` and `zherk` now
   pass the hidden Fortran character-length arguments (`FCONE`), as
   "Writing R Extensions" requires.
+- The same for the routines Anderson acceleration calls (`dgemv`, `dgetrs`,
+  `dtrsv`, `dtrmv`, `dormqr`), which also lets the package link under webR.
 
 # scs 3.3.2
 
