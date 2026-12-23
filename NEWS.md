@@ -1,3 +1,13 @@
+# scs 3.4.0
+
+- Synced up to version 3.4.0 of the SCS C library.
+- The default `max_iters` is now `1000000L`, as in SCS (was `100000L`).
+- New exit flag `-3` (indeterminate): the limit was reached without a usable
+  estimate, and `x`, `y`, `s` are `NaN`. SCS 3.3 returned `-4` here.
+- `info$comp_slack` is measured on the returned `s` and `y`, and is `NaN`
+  for an infeasible or unbounded problem.
+- Test suite regenerated from the SCS 3.4.0 C tests (105 reference problems, 16 new).
+
 # scs 3.3.3-1
 
 - Fix a segfault in the tests on CRAN's r-oldrel-macos-arm64: the calls

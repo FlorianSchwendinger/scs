@@ -29,6 +29,7 @@ static const char *out_dir = ".";
 static int case_no = 0;
 static int cur_solve_no = 1;   /* 1 for scs(); k for the k-th scs_solve() on one workspace */
 static FILE *manifest = NULL;
+static int recording = 1;      /* 0 while a check-only test runs (RUN_CHECK) */
 /* a copy of the solution gen_random_prob_data() planted in the current test,
  * if any: upstream asserts c'x and b'y against c'x* and b'y* (small_lp.h:37-38).
  * Copied because the test owns and may free its opt_sol before a later solve. */
@@ -138,6 +139,7 @@ static void close_dump(FILE *f, scs_int exitflag, const ScsData *d, const ScsSol
 /* ---- wrappers (call the real library) ---- */
 static scs_int dump_scs(const ScsData *d, const ScsCone *k, const ScsSettings *s, ScsSolution *sol, ScsInfo *info) {
   FILE *f;
+  if (!recording) return scs(d, k, s, sol, info);
   cur_solve_no = 1;
   f = open_dump(d, k, s, s ? s->warm_start : 0, sol);
   scs_int r = scs(d, k, s, sol, info);
@@ -155,6 +157,7 @@ static ScsWork *dump_scs_init(const ScsData *d, const ScsCone *k, const ScsSetti
 }
 static scs_int dump_scs_solve(ScsWork *w, ScsSolution *sol, ScsInfo *info, scs_int warm_start) {
   FILE *f;
+  if (!recording) return scs_solve(w, sol, info, warm_start);
   cur_solve_no = ++init_solves;
   f = open_dump(init_d, init_k, init_s, warm_start, sol);
   scs_int r = scs_solve(w, sol, info, warm_start);
@@ -183,11 +186,12 @@ static void dump_gen_random_prob_data(scs_int nnz, scs_int col_nnz, ScsData *d, 
 #define scs_init(d, k, s) dump_scs_init(d, k, s)
 #define scs_solve(w, sol, info, ws) dump_scs_solve(w, sol, info, ws)
 
-/* upstream test headers (spectral-cone, read/write, scs_update and internal
- * function tests are left out: not reachable through the R API; so are the
- * parallel PSD tests of test_psd_parallel.h, which need OpenMP and
- * USE_PARALLEL_PSD and are skipped upstream in a build without them, like
- * this package's) */
+/* upstream test headers. Left out, as not reachable through the R API: the
+ * tests of the spectral cones, of reading and writing files (CSV logs
+ * included), of scs_update and scs_update_settings, of the indirect solvers,
+ * and most tests of internal functions; also the parallel PSD tests of
+ * test_psd_parallel.h, which need OpenMP and USE_PARALLEL_PSD and are skipped
+ * upstream in a build without them, like this package's */
 #include "problems/complex_PSD.h"
 #include "problems/degenerate.h"
 #include "problems/dense_qp.h"
@@ -198,15 +202,22 @@ static void dump_gen_random_prob_data(scs_int nnz, scs_int col_nnz, ScsData *d, 
 #include "problems/issue_140.h"
 #include "problems/issue_220.h"
 #include "problems/issue_499.h"
+#include "problems/issue_531.h"
 #include "problems/max_ent.h"
 #include "problems/mpc_bug.h"
 #include "problems/qafiro_tiny_qp.h"
 #include "problems/random_prob.h"
 #include "problems/rob_gauss_cov_est.h"
 #include "problems/sd_and_complex_sd.h"
+#include "problems/small_kkt_large_factor.h"
 #include "problems/small_lp.h"
 #include "problems/small_qp.h"
+#include "problems/test_aa_vetted.h"
+#include "problems/test_benchmark_problems.h"
 #include "problems/test_box_cone.h"
+#include "problems/test_box_cone_t_weight.h"
+#include "problems/test_box_proj.h"
+#include "problems/test_core_audit.h"
 #include "problems/test_dual_exp_cone.h"
 #include "problems/test_exp_cone.h"
 #include "problems/test_inaccurate.h"
@@ -216,7 +227,9 @@ static void dump_gen_random_prob_data(scs_int nnz, scs_int col_nnz, ScsData *d, 
 #include "problems/test_psd_metric.h"
 #include "problems/test_psd_n1.h"
 #include "problems/test_psd_scale_updates.h"
+#include "problems/test_psd_syevd.h"
 #include "problems/test_soc_sizes.h"
+#include "problems/test_solve_refine.h"
 #include "problems/test_solver_options.h"
 #include "problems/test_validation.h"
 #include "problems/test_zero_cone.h"
@@ -244,6 +257,15 @@ const char *const mu_skipped = "skipped";
     if (msg) { printf("UPSTREAM ASSERTION FAILED in %s: %s\n", #t, msg); failures++; } \
   } while (0)
 
+/* A test of internal functions, or one whose data the package does not carry:
+ * it checks this build of the library and records nothing. */
+#define RUN_CHECK(t)                                                  \
+  do {                                                                \
+    recording = 0;                                                    \
+    RUN(t);                                                           \
+    recording = 1;                                                    \
+  } while (0)
+
 SEXP dump_tests_run(SEXP outdir) {
   int failures = 0;
   char path[1024];
@@ -258,11 +280,19 @@ SEXP dump_tests_run(SEXP outdir) {
   RUN(dense_qp);
   RUN(small_lp);
   RUN(small_qp);
+  RUN(small_kkt_large_factor);
   RUN(rob_gauss_cov_est);
   RUN(complex_PSD);
   RUN(sd_and_complex_sd);
-  RUN(test_psd_metric);
+  RUN_CHECK(test_psd_metric);
+  RUN_CHECK(test_psd_metric_parallel_gamma_and_fallback);
+  RUN_CHECK(issue_531_proj);
+  RUN(issue_531);
   RUN(test_psd_scale_updates);
+  RUN_CHECK(test_psd_repeated_eigs);
+  RUN_CHECK(test_complex_psd_repeated_eigs);
+  RUN(test_complex_psd_multiplet_solve);
+  RUN_CHECK(test_psd_lapack_int_overflow);
   RUN(hs21_tiny_qp);
   RUN(qafiro_tiny_qp);
   RUN(infeasible_tiny_qp);
@@ -277,7 +307,20 @@ SEXP dump_tests_run(SEXP outdir) {
   RUN(issue_140);
   RUN(issue_220);
   RUN(issue_499);
+  /* problems from public collections that state no license
+   * (test/problems/benchmark/README.md): solved here, not carried by the
+   * package */
+  RUN_CHECK(bench_infp1);
+  RUN_CHECK(bench_infd2);
+  RUN_CHECK(bench_truss4);
+  RUN_CHECK(bench_qap5);
+  RUN_CHECK(bench_galenet);
+  RUN_CHECK(bench_itest2);
+  RUN_CHECK(bench_cvxqp2_s);
+  RUN_CHECK(bench_dualc1);
+  RUN_CHECK(bench_gouldqp2);
   RUN(test_exp_cone);
+  RUN_CHECK(test_exp_cone_scale_and_fallback);
   RUN(test_dual_exp_cone);
   RUN(test_power_cone);
   RUN(test_power_cone_p09);
@@ -285,9 +328,8 @@ SEXP dump_tests_run(SEXP outdir) {
   RUN(test_multi_power);
   RUN(test_power_cone_infeasible);
   RUN(test_power_cone_small_scale);
-  /* like test_psd_metric, internal functions only: checks this build of the
-   * library and records no solve */
-  RUN(test_power_cone_proj_tiny_component);
+  RUN_CHECK(test_power_cone_proj_tiny_component);
+  RUN_CHECK(test_power_cone_boundary_exponents);
   RUN(test_soc_size1);
   RUN(test_soc_size2);
   RUN(test_soc_size3);
@@ -295,12 +337,20 @@ SEXP dump_tests_run(SEXP outdir) {
   RUN(test_multi_soc);
   RUN(test_zero_cone);
   RUN(test_box_cone_lp);
+  RUN(test_box_t_weight_stop);
+  RUN(test_box_t_row_check);
+  RUN_CHECK(test_box_proj_kink_trap);
+  RUN_CHECK(test_box_proj_optimality);
+  RUN_CHECK(test_box_normalize_unscaled);
   RUN(test_psd_n1);
   RUN(test_solved_inaccurate);
   RUN(test_infeasible_inaccurate);
   RUN(test_unbounded_inaccurate);
   RUN(test_max_iters_1);
+  RUN(test_indeterminate_at_limit);
+  RUN(test_nonfinite_at_limit);
   RUN(test_adaptive_scale);
+  RUN_CHECK(test_aa_vetted_huestis);
   RUN(test_no_acceleration);
   RUN(test_type2_acceleration);
   RUN(test_aa_relaxation_sweep);
@@ -310,9 +360,15 @@ SEXP dump_tests_run(SEXP outdir) {
   RUN(test_pinned_negative_regularization_solves);
   RUN(test_invalid_aa_regularization_rejected);
   RUN(test_normalize_off);
+  RUN(test_default_max_iters);
   RUN(test_warm_start);
   RUN(test_mixed_cones);
   RUN(test_non_psd_p);
+  RUN_CHECK(test_aa_reject_lapack);
+  RUN(test_api_guards_and_comp_slack);
+  RUN_CHECK(test_solve_refine_tight);
+  RUN_CHECK(test_solve_refine_idle);
+  RUN_CHECK(test_solve_refine_correction);
   fclose(manifest);
   manifest = NULL;
   planted_clear();

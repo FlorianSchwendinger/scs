@@ -85,9 +85,11 @@
 #' \code{accepted_accel_steps}, \code{aa_stats}, \code{lin_sys_time},
 #' \code{cone_time} and \code{accel_time} (milliseconds).
 #' \code{status_val} is the SCS exit flag: \code{1} solved, \code{2} solved
-#' inaccurately, \code{-1} unbounded, \code{-2} infeasible, \code{-4} failed,
+#' inaccurately, \code{-1} unbounded, \code{-2} infeasible, \code{-3}
+#' indeterminate (limit reached without a usable estimate), \code{-4} failed,
 #' \code{-5} interrupted, \code{-6} unbounded inaccurately, \code{-7}
-#' infeasible inaccurately. \code{aa_stats} is a list of Anderson
+#' infeasible inaccurately. With \code{-3} and \code{-4} the solution is
+#' \code{NaN}. \code{aa_stats} is a list of Anderson
 #' acceleration diagnostics: \code{iter}, \code{n_accept},
 #' \code{n_reject_lapack}, \code{n_reject_rank0}, \code{n_reject_nonfinite},
 #' \code{n_reject_weight_cap}, \code{n_safeguard_reject}, \code{last_rank},
@@ -198,7 +200,7 @@ scs <- function(A, b, obj, P = NULL, cone, initial = NULL, control = scs_control
 #' @description Details to the \emph{control} parameters. The defaults are
 #'   those of the bundled SCS C library (see \code{\link{scs_version}}),
 #'   except \code{verbose}, which is \code{FALSE} here.
-#' @param max_iters an integer giving the maximum number of iterations (default is \code{100000L}).
+#' @param max_iters an integer giving the maximum number of iterations (default is \code{1000000L}).
 #' @param eps_rel a double specifying relative feasibility tolerance (default \code{1e-4}).
 #' @param eps_abs a double specifying absolute feasibility tolerance (default \code{1e-4}).
 #' @param eps_infeas a double specifying infeasibility tolerance (primal and dual) (default \code{1e-7}).
@@ -220,7 +222,7 @@ scs <- function(A, b, obj, P = NULL, cone, initial = NULL, control = scs_control
 #' @param acceleration_relaxation a double in \eqn{[0, 2]} giving the AA relaxation factor; \code{1.0} is vanilla AA (default \code{1.0}).
 #' @return a list containing the control parameters.
 #' @export scs_control
-scs_control <- function(max_iters = 100000L, eps_rel = 1e-4, eps_abs = 1e-4, eps_infeas = 1e-7,
+scs_control <- function(max_iters = 1000000L, eps_rel = 1e-4, eps_abs = 1e-4, eps_infeas = 1e-7,
                         alpha = 1.5, rho_x = 1e-6, scale = 0.1, verbose = FALSE, normalize = TRUE,
                         warm_start = FALSE, acceleration_lookback = 10L, acceleration_interval = 5L,
                         adaptive_scale = TRUE, write_data_filename = NULL, log_csv_filename = NULL,

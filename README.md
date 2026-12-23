@@ -5,7 +5,7 @@
 
 |Parameter             |Default Value |Type    |Description                                                                    |
 |:---------------------|:-------------|:-------|:------------------------------------------------------------------------------|
-|max_iters             |100000        |integer |maximum number of iterations                                                   |
+|max_iters             |1000000       |integer |maximum number of iterations                                                   |
 |eps_rel               |1e-04         |numeric |relative feasibility tolerance                                                 |
 |eps_abs               |1e-04         |numeric |absolute feasibility tolerance                                                 |
 |eps_infeas            |1e-07         |numeric |Infeasibility tolerance (primal and dual)                                      |
