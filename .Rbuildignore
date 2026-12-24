@@ -9,7 +9,7 @@
 # of this file is a regular expression, comments included.
 ^tools$
 
-# Bundled SCS (src/scs, upstream tag 3.3.1): ship only what the static
+# Bundled SCS (src/scs, upstream tag 3.4.0): ship only what the static
 # archive out/libscsdir.a compiles. Everything below is documentation, tests,
 # alternative linear-system back ends, or the experimental spectral cones,
 # none of which the R package builds.

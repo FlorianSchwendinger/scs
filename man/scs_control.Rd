@@ -5,7 +5,7 @@
 \title{SCS Control Arguments}
 \usage{
 scs_control(
-  max_iters = 100000L,
+  max_iters = 1000000L,
   eps_rel = 1e-04,
   eps_abs = 1e-04,
   eps_infeas = 1e-07,
@@ -28,7 +28,7 @@ scs_control(
 )
 }
 \arguments{
-\item{max_iters}{an integer giving the maximum number of iterations (default is \code{100000L}).}
+\item{max_iters}{an integer giving the maximum number of iterations (default is \code{1000000L}).}
 
 \item{eps_rel}{a double specifying relative feasibility tolerance (default \code{1e-4}).}
 

@@ -70,145 +70,87 @@ mk <- edit_fixed(
   to = "override CFLAGS += -g -Wall -pedantic -funroll-loops $(INCLUDE) $(OPT)",
   expect = 1L, label = "M1b", file = "scs.mk"
 )
+## linsys/eigcg.c serves only the indirect (CG) solvers but is part of
+## libscsdir.a, and calls dsyev and dgemm without the hidden lengths (below). A
+## linker that takes in the whole archive, as webR's does, then stops on dgemm.
+## Compiled without LAPACK, the file has no such calls.
+mk <- edit_fixed(
+  mk,
+  from = "override CFLAGS += $(CUSTOM_FLAGS)",
+  to = paste("override CFLAGS += $(CUSTOM_FLAGS)",
+             "# R package: used by the indirect solvers only, see scs_mods/README.md",
+             "$(LINSYS)/eigcg.o: override CFLAGS += -UUSE_LAPACK", sep = "\n"),
+  expect = 1L, label = "M1c", file = "scs.mk"
+)
 write_mod(mk, "scs.mk")
 
-## 2. cones.c: sprintf -> snprintf ------------------------------------------
-## 12 sites in format_cone_header(): 8 compiled always, 4 under
-## USE_SPECTRAL_CONES (changed too; harmless). `line` is `char line[128]`.
-cones <- read_upstream("src/cones.c")
-cones <- edit_fixed(
-  cones,
-  from = "sprintf(line, ",
-  to = "snprintf(line, sizeof(line), ",
-  expect = 12L, label = "M2", file = "cones.c"
-)
-
-## 3. cones.c: complex PSD cone, zheevr -> zheev -----------------------------
-## R's LAPACK has no zheevr. Three sites, each matched exactly.
-cones <- edit_fixed(
-  cones,
-  from = paste(
-    'void BLASC(heevr)(const char *jobz, const char *range, const char *uplo,',
-    '                  blas_int *n, SCS_BLAS_COMPLEX_TYPE *a, blas_int *lda,',
-    '                  scs_float *vl, scs_float *vu, blas_int *il, blas_int *iu,',
-    '                  scs_float *abstol, blas_int *m, scs_float *w,',
-    '                  SCS_BLAS_COMPLEX_TYPE *z, blas_int *ldz, blas_int *isuppz,',
-    '                  SCS_BLAS_COMPLEX_TYPE *cwork, blas_int *lcwork,',
-    '                  scs_float *rwork, blas_int *lrwork, blas_int *iwork,',
-    '                  blas_int *liwork, blas_int *info);',
-    sep = "\n"),
-  to = paste(
-    '/* R package: zheev instead of zheevr (R\'s LAPACK has no zheevr) */',
-    'void BLASC(heev)(const char *jobz, const char *uplo, blas_int *n,',
-    '                 SCS_BLAS_COMPLEX_TYPE *a, blas_int *lda, scs_float *w,',
-    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork,',
-    '                 scs_float *rwork, blas_int *info);',
-    sep = "\n"),
-  expect = 1L, label = "M3a", file = "cones.c"
-)
-cones <- edit_fixed(
-  cones,
-  from = paste(
-    '    BLASC(heevr)("V", "A", "L", &n_max_csd, SCS_BLAS_COMPLEX_CAST(w0->cXs),',
-    '                 &n_max_csd, &d_f, &d_f, &d_i, &d_i, &abstol, &m, w0->e,',
-    '                 SCS_BLAS_COMPLEX_CAST(w0->cZ), &n_max_csd, w0->isuppz,',
-    '                 SCS_BLAS_COMPLEX_CAST(&lcwork_opt), &neg_one, &lrwork_opt,',
-    '                 &neg_one, &liwork_opt_c, &neg_one, &info);',
-    sep = "\n"),
-  to = paste(
-    '    /* R package: zheev workspace query; rwork is not touched by a query */',
-    '    BLASC(heev)("V", "L", &n_max_csd, SCS_BLAS_COMPLEX_CAST(w0->cXs),',
-    '                &n_max_csd, w0->e, SCS_BLAS_COMPLEX_CAST(&lcwork_opt),',
-    '                &neg_one, &lrwork_opt, &info);',
-    '    /* zheev needs rwork of length max(1, 3n - 2); it lives in w0->work */',
-    '    lrwork_opt = (scs_float)MAX(1, 3 * n_max_csd - 2);',
-    sep = "\n"),
-  expect = 1L, label = "M3b", file = "cones.c"
-)
-cones <- edit_fixed(
-  cones,
-  from = paste(
-    '  BLASC(heevr)("V", "A", "L", &nb, SCS_BLAS_COMPLEX_CAST(w->cXs), &nb, &d_f,',
-    '               &d_f, &d_i, &d_i, &abstol, &m, w->e,',
-    '               SCS_BLAS_COMPLEX_CAST(w->cZ), &nb, w->isuppz,',
-    '               SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &w->lwork,',
-    '               w->iwork, &w->liwork, &info);',
-    sep = "\n"),
-  to = paste(
-    '  /* R package: zheev (R\'s LAPACK has no zheevr). The eigenvectors come',
-    '   * back in cXs; copy them to cZ where the reconstruction expects them. */',
-    '  (void)d_f; (void)d_i; (void)abstol; (void)m;',
-    '  BLASC(heev)("V", "L", &nb, SCS_BLAS_COMPLEX_CAST(w->cXs), &nb, w->e,',
-    '              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info);',
-    '  if (info == 0)',
-    '    memcpy(w->cZ, w->cXs, (size_t)n * (size_t)n * sizeof(scs_complex_float));',
-    sep = "\n"),
-  expect = 1L, label = "M3c", file = "cones.c"
-)
-
-## 4. cones.c: Fortran hidden character-length arguments ---------------------
+## Fortran hidden character-length arguments: the macros --------------------
 ## A Fortran routine with CHARACTER arguments takes one hidden length argument
 ## per character argument after its regular ones; "Writing R Extensions"
 ## (section 6.6.1) requires C callers to pass them (FCONE). Upstream omits
-## them. Omitting them is undefined behaviour: the callee reads, and with
+## them. Omitting them is undefined behavior: the callee reads, and with
 ## sibling calls may write, stack slots the caller never set up. This is the
-## suspected cause of the segfault on CRAN's r-oldrel-macos-arm64 (where the
-## 9th and later arguments of these routines are passed on the stack).
-## Applies to the routines compiled into the package (dsyevr, zheev, dsyrk,
-## zherk); the spectral cone routines (dsyev, dgesvd) are not built
-## (USE_SPECTRAL_CONES = 0) and are left alone. Runs after M3, so the zheev
-## text is the one M3 wrote.
+## suspected cause of the segfault on CRAN's r-oldrel-macos-arm64, and on webR
+## it is a link error ("function signature mismatch"), since R's BLAS/LAPACK
+## there are built with the hidden lengths and wasm-ld checks signatures.
+fclen_macros <- paste(
+  '/* R package: Fortran hidden character-length arguments ("Writing R',
+  ' * Extensions", 6.6.1). Each LAPACK/BLAS routine below that takes CHARACTER',
+  ' * arguments gets one FC_LEN_T length per character argument, after its',
+  ' * regular arguments. Rconfig.h defines FC_LEN_T. */',
+  '#include <stddef.h>',
+  '#ifdef R_LANG',
+  '#include <Rconfig.h>',
+  '#endif',
+  '#ifdef FC_LEN_T',
+  '#define SCS_FCLEN , FC_LEN_T',
+  '#define SCS_FCONE , (FC_LEN_T)1',
+  '#else',
+  '#define SCS_FCLEN',
+  '#define SCS_FCONE',
+  '#endif',
+  sep = "\n")
+
+## Guard: every prototype and call of `routines` in `text` must pass lengths.
+check_fclen <- function(text, routines, label, file) {
+  n_calls <- sum(vapply(routines, function(fn) count_fixed(text, fn), integer(1)))
+  n_done <- count_fixed(text, "SCS_FCLEN);") + count_fixed(text, "SCS_FCONE);")
+  if (n_calls != n_done) {
+    stop("DRIFT [", label, "]: ", n_calls, " prototypes/calls of ",
+         paste(routines, collapse = " "), " in ", file, " but ", n_done,
+         " pass hidden lengths")
+  }
+}
+
+## 2. cones.c: hidden character lengths --------------------------------------
+## The routines with CHARACTER arguments are dsyevd, dsyev, zheevd, zheev,
+## dsyrk and zherk. dgesvd is used by the spectral cones only, which are not
+## built (USE_SPECTRAL_CONES = 0), and is left alone.
+cones <- read_upstream("src/cones.c")
 cones <- edit_fixed(
   cones,
   from = '#include "scs_blas.h" /* contains BLAS(X) macros and type info */',
-  to = paste(
-    '#include "scs_blas.h" /* contains BLAS(X) macros and type info */',
-    '',
-    '/* R package: Fortran hidden character-length arguments ("Writing R',
-    ' * Extensions", 6.6.1). Each LAPACK/BLAS routine below that takes CHARACTER',
-    ' * arguments gets one FC_LEN_T length per character argument, after its',
-    ' * regular arguments. Rconfig.h defines FC_LEN_T. */',
-    '#include <stddef.h>',
-    '#ifdef R_LANG',
-    '#include <Rconfig.h>',
-    '#endif',
-    '#ifdef FC_LEN_T',
-    '#define SCS_FCLEN , FC_LEN_T',
-    '#define SCS_FCONE , (FC_LEN_T)1',
-    '#else',
-    '#define SCS_FCLEN',
-    '#define SCS_FCONE',
-    '#endif',
-    sep = "\n"),
-  expect = 1L, label = "M4a", file = "cones.c"
+  to = paste('#include "scs_blas.h" /* contains BLAS(X) macros and type info */',
+             '', fclen_macros, sep = "\n"),
+  expect = 1L, label = "M2a", file = "cones.c"
 )
 ## prototypes
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # dsyevd: jobz, uplo
   cones,
-  from = paste(
-    '                 blas_int *isuppz, scs_float *work, blas_int *lwork,',
-    '                 blas_int *iwork, blas_int *liwork, blas_int *info);',
-    sep = "\n"),
+  from = '                 blas_int *iwork, blas_int *liwork, blas_int *info);',
   to = paste(
-    '                 blas_int *isuppz, scs_float *work, blas_int *lwork,',
-    '                 blas_int *iwork, blas_int *liwork, blas_int *info',
-    '                 SCS_FCLEN SCS_FCLEN SCS_FCLEN);',
+    '                 blas_int *iwork, blas_int *liwork,',
+    '                 blas_int *info SCS_FCLEN SCS_FCLEN);',
     sep = "\n"),
-  expect = 1L, label = "M4b", file = "cones.c"
+  expect = 1L, label = "M2b", file = "cones.c"
 )
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # zheevd: jobz, uplo
   cones,
-  from = paste(
-    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork,',
-    '                 scs_float *rwork, blas_int *info);',
-    sep = "\n"),
-  to = paste(
-    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork,',
-    '                 scs_float *rwork, blas_int *info SCS_FCLEN SCS_FCLEN);',
-    sep = "\n"),
-  expect = 1L, label = "M4c", file = "cones.c"
+  from = '                  blas_int *liwork, blas_int *info);',
+  to = '                  blas_int *liwork, blas_int *info SCS_FCLEN SCS_FCLEN);',
+  expect = 1L, label = "M2c", file = "cones.c"
 )
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # dsyrk: uplo, trans
   cones,
   from = paste(
     '                const blas_int *lda, const scs_float *beta, scs_float *c,',
@@ -218,9 +160,9 @@ cones <- edit_fixed(
     '                const blas_int *lda, const scs_float *beta, scs_float *c,',
     '                const blas_int *ldc SCS_FCLEN SCS_FCLEN);',
     sep = "\n"),
-  expect = 1L, label = "M4d", file = "cones.c"
+  expect = 1L, label = "M2d", file = "cones.c"
 )
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # zherk: uplo, trans
   cones,
   from = paste(
     '                 const scs_float *beta, SCS_BLAS_COMPLEX_TYPE *c,',
@@ -230,92 +172,96 @@ cones <- edit_fixed(
     '                 const scs_float *beta, SCS_BLAS_COMPLEX_TYPE *c,',
     '                 const blas_int *ldc SCS_FCLEN SCS_FCLEN);',
     sep = "\n"),
-  expect = 1L, label = "M4e", file = "cones.c"
+  expect = 1L, label = "M2e", file = "cones.c"
+)
+cones <- edit_fixed(                                 # dsyev: jobz, uplo
+  cones,
+  from = paste(
+    '                blas_int *lda, scs_float *w, scs_float *work, blas_int *lwork,',
+    '                blas_int *info);',
+    sep = "\n"),
+  to = paste(
+    '                blas_int *lda, scs_float *w, scs_float *work, blas_int *lwork,',
+    '                blas_int *info SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M2f", file = "cones.c"
+)
+cones <- edit_fixed(                                 # zheev: jobz, uplo
+  cones,
+  from = paste(
+    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork, scs_float *rwork,',
+    '                 blas_int *info);',
+    sep = "\n"),
+  to = paste(
+    '                 SCS_BLAS_COMPLEX_TYPE *work, blas_int *lwork, scs_float *rwork,',
+    '                 blas_int *info SCS_FCLEN SCS_FCLEN);',
+    sep = "\n"),
+  expect = 1L, label = "M2g", file = "cones.c"
 )
 ## calls
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # zheevd, dsyevd workspace queries
   cones,
-  from = '                &wkopt, &neg_one, &iwkopt, &neg_one, &info);',
-  to = '                &wkopt, &neg_one, &iwkopt, &neg_one, &info SCS_FCONE SCS_FCONE\n                SCS_FCONE);',
-  expect = 1L, label = "M4f", file = "cones.c"
+  from = '&liwork_opt, &neg_one, &info);',
+  to = '&liwork_opt, &neg_one, &info SCS_FCONE SCS_FCONE);',
+  expect = 2L, label = "M2h", file = "cones.c"
 )
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # dsyev workspace query (spectral cones)
   cones,
-  from = '              &w->liwork, &info);',
-  to = '              &w->liwork, &info SCS_FCONE SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M4g", file = "cones.c"
-)
-cones <- edit_fixed(
-  cones,
-  from = '                &neg_one, &lrwork_opt, &info);',
-  to = '                &neg_one, &lrwork_opt, &info SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M4h", file = "cones.c"
-)
-cones <- edit_fixed(
-  cones,
-  from = '              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info);',
-  to = paste(
-    '              SCS_BLAS_COMPLEX_CAST(w->cwork), &w->lcwork, w->work, &info',
-    '              SCS_FCONE SCS_FCONE);',
+  from = paste(
+    '    BLAS(syev)("V", "L", &n_spec, w->Xs, &n_spec, w->e, &wkopt, &neg_one,',
+    '               &info);',
     sep = "\n"),
-  expect = 1L, label = "M4i", file = "cones.c"
+  to = paste(
+    '    BLAS(syev)("V", "L", &n_spec, w->Xs, &n_spec, w->e, &wkopt, &neg_one,',
+    '               &info SCS_FCONE SCS_FCONE);',
+    sep = "\n"),
+  expect = 1L, label = "M2i", file = "cones.c"
 )
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # dsyevd, zheevd
   cones,
-  from = '             &zero, w->Xs, &nb);',
-  to = '             &zero, w->Xs, &nb SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M4j", file = "cones.c"
+  from = '&liwork, &info);',
+  to = '&liwork, &info SCS_FCONE SCS_FCONE);',
+  expect = 2L, label = "M2j", file = "cones.c"
 )
-cones <- edit_fixed(
+cones <- edit_fixed(                                 # dsyev, the fallback of dsyevd
   cones,
-  from = '              SCS_BLAS_COMPLEX_CAST(w->cXs), &nb);',
-  to = '              SCS_BLAS_COMPLEX_CAST(w->cXs), &nb SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M4k", file = "cones.c"
+  from = 'w->e, w->work, &lwork, &info);',
+  to = 'w->e, w->work, &lwork, &info\n               SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M2k", file = "cones.c"
 )
-## Guard: every call in cones.c to a routine with character arguments that
-## the package compiles must now pass the lengths, in its prototype and at
-## every call site.
-n_calls <- sum(vapply(c("BLAS(syevr)(", "BLASC(heev)(", "BLAS(syrk)(", "BLASC(herk)("),
-                      function(fn) count_fixed(cones, fn), integer(1)))
-n_done <- count_fixed(cones, "SCS_FCLEN);") + count_fixed(cones, "SCS_FCONE);")
-if (n_calls != n_done) {
-  stop("DRIFT [M4]: ", n_calls, " prototypes/calls of dsyevr/zheev/dsyrk/zherk ",
-       "in cones.c but ", n_done, " pass hidden lengths")
-}
+cones <- edit_fixed(                                 # zheev, the fallback of zheevd
+  cones,
+  from = 'SCS_BLAS_COMPLEX_CAST(w->cwork), &lcwork, w->work, &info);',
+  to = 'SCS_BLAS_COMPLEX_CAST(w->cwork), &lcwork, w->work, &info\n                SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M2l", file = "cones.c"
+)
+cones <- edit_fixed(                                 # dsyrk
+  cones,
+  from = '             &nb, &zero, w->work, &nb);',
+  to = '             &nb, &zero, w->work, &nb SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M2m", file = "cones.c"
+)
+cones <- edit_fixed(                                 # zherk
+  cones,
+  from = '              SCS_BLAS_COMPLEX_CAST(w->cwork), &nb);',
+  to = '              SCS_BLAS_COMPLEX_CAST(w->cwork), &nb SCS_FCONE SCS_FCONE);',
+  expect = 1L, label = "M2n", file = "cones.c"
+)
+check_fclen(cones, c("BLAS(syevd)(", "BLASC(heevd)(", "BLAS(syev)(", "BLASC(heev)(",
+                     "BLAS(syrk)(", "BLASC(herk)("), "M2", "cones.c")
 write_mod(cones, "src/cones.c")
 
-## 5. aa.c: Fortran hidden character-length arguments ------------------------
-## The same omission as in 4, in Anderson acceleration (aa.c), which calls
-## LAPACK/BLAS on every accelerated solve when USE_LAPACK is defined. The
-## routines with CHARACTER arguments are dgemv, dgetrs, dtrsv, dtrmv and
-## dormqr; the others aa.c uses (dnrm2, daxpy, dscal, dgesv, dgeqp3) have
-## none. On webR these five are link errors ("function signature mismatch"),
-## since R's BLAS/LAPACK there are built with the hidden lengths and wasm-ld
-## checks signatures.
+## 3. aa.c: hidden character lengths -----------------------------------------
+## Anderson acceleration calls LAPACK/BLAS on every accelerated solve when
+## USE_LAPACK is defined. The routines with CHARACTER arguments are dgemv,
+## dgetrs, dtrsv, dtrmv and dormqr; the others aa.c uses (dnrm2, daxpy, dscal,
+## dgesv, dgeqp3) have none.
 aa <- read_upstream("src/aa.c")
 aa <- edit_fixed(
   aa,
   from = '#include "scs_blas.h"',
-  to = paste(
-    '#include "scs_blas.h"',
-    '',
-    '/* R package: Fortran hidden character-length arguments ("Writing R',
-    ' * Extensions", 6.6.1). Each LAPACK/BLAS routine below that takes CHARACTER',
-    ' * arguments gets one FC_LEN_T length per character argument, after its',
-    ' * regular arguments. Rconfig.h defines FC_LEN_T. */',
-    '#include <stddef.h>',
-    '#ifdef R_LANG',
-    '#include <Rconfig.h>',
-    '#endif',
-    '#ifdef FC_LEN_T',
-    '#define SCS_FCLEN , FC_LEN_T',
-    '#define SCS_FCONE , (FC_LEN_T)1',
-    '#else',
-    '#define SCS_FCLEN',
-    '#define SCS_FCONE',
-    '#endif',
-    sep = "\n"),
-  expect = 1L, label = "M5a", file = "aa.c"
+  to = paste('#include "scs_blas.h"', '', fclen_macros, sep = "\n"),
+  expect = 1L, label = "M3a", file = "aa.c"
 )
 ## prototypes
 aa <- edit_fixed(                                    # dgemv: trans
@@ -328,13 +274,13 @@ aa <- edit_fixed(                                    # dgemv: trans
     '                const aa_float *x, const blas_int *incx, const aa_float *beta,',
     '                aa_float *y, const blas_int *incy SCS_FCLEN);',
     sep = "\n"),
-  expect = 1L, label = "M5b", file = "aa.c"
+  expect = 1L, label = "M3b", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dgetrs: trans
   aa,
   from = '                 aa_float *b, const blas_int *ldb, blas_int *info);',
   to = '                 aa_float *b, const blas_int *ldb, blas_int *info SCS_FCLEN);',
-  expect = 1L, label = "M5c", file = "aa.c"
+  expect = 1L, label = "M3c", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dtrsv, dtrmv: uplo, trans, diag
   aa,
@@ -347,7 +293,7 @@ aa <- edit_fixed(                                    # dtrsv, dtrmv: uplo, trans
     '                aa_float *x, const blas_int *incx SCS_FCLEN SCS_FCLEN',
     '                SCS_FCLEN);',
     sep = "\n"),
-  expect = 2L, label = "M5d", file = "aa.c"
+  expect = 2L, label = "M3d", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dormqr: side, trans
   aa,
@@ -359,20 +305,20 @@ aa <- edit_fixed(                                    # dormqr: side, trans
     '                 const blas_int *ldc, aa_float *work, const blas_int *lwork,',
     '                 blas_int *info SCS_FCLEN SCS_FCLEN);',
     sep = "\n"),
-  expect = 1L, label = "M5e", file = "aa.c"
+  expect = 1L, label = "M3e", file = "aa.c"
 )
 ## calls
 aa <- edit_fixed(                                    # dgemv in relax()
   aa,
   from = '   a->x_work, &one);',
   to = '   a->x_work, &one SCS_FCONE);',
-  expect = 1L, label = "M5f", file = "aa.c"
+  expect = 1L, label = "M3f", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dgemv, refinement residual
   aa,
   from = '             a->gamma_red, &one, &onef, a->ir_res, &one);',
   to = '             a->gamma_red, &one, &onef, a->ir_res, &one SCS_FCONE);',
-  expect = 1L, label = "M5g", file = "aa.c"
+  expect = 1L, label = "M3g", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dgemv, f -= D gamma
   aa,
@@ -384,31 +330,31 @@ aa <- edit_fixed(                                    # dgemv, f -= D gamma
     '  ("NoTrans", &bdim, &blen, &neg_onef, a->D, &bdim, gamma, &one, &onef, f,',
     '   &one SCS_FCONE);',
     sep = "\n"),
-  expect = 1L, label = "M5h", file = "aa.c"
+  expect = 1L, label = "M3h", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dgetrs, refinement solve
   aa,
   from = '             &brank, &info);',
   to = '             &brank, &info SCS_FCONE);',
-  expect = 1L, label = "M5i", file = "aa.c"
+  expect = 1L, label = "M3i", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dtrsv, R u = c_top
   aa,
   from = '                 &aug_rows, a->gamma_red, &one);',
   to = '                 &aug_rows, a->gamma_red, &one SCS_FCONE SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M5j", file = "aa.c"
+  expect = 1L, label = "M3j", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dtrmv + dtrsv, refinement
   aa,
   from = '                     &aug_rows, a->ir_res, &one);',
   to = '                     &aug_rows, a->ir_res, &one SCS_FCONE SCS_FCONE SCS_FCONE);',
-  expect = 2L, label = "M5k", file = "aa.c"
+  expect = 2L, label = "M3k", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dormqr, Q' c_aug
   aa,
   from = '     a->c_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info);',
   to = '     a->c_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M5l", file = "aa.c"
+  expect = 1L, label = "M3l", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dormqr, Q' B_aug
   aa,
@@ -417,30 +363,35 @@ aa <- edit_fixed(                                    # dormqr, Q' B_aug
     '       a->tau, a->B_aug, &aug_rows, a->qr_work, &a->qr_lwork, &info',
     '       SCS_FCONE SCS_FCONE);',
     sep = "\n"),
-  expect = 1L, label = "M5m", file = "aa.c"
+  expect = 1L, label = "M3m", file = "aa.c"
 )
 aa <- edit_fixed(                                    # dormqr workspace queries
   aa,
   from = '         a->c_aug, &b_aug, &q_ormqr_c, &b_neg_one, &info_q);',
   to = '         a->c_aug, &b_aug, &q_ormqr_c, &b_neg_one, &info_q SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M5n", file = "aa.c"
+  expect = 1L, label = "M3n", file = "aa.c"
 )
 aa <- edit_fixed(
   aa,
   from = '         a->B_aug, &b_aug, &q_ormqr_b, &b_neg_one, &info_q);',
   to = '         a->B_aug, &b_aug, &q_ormqr_b, &b_neg_one, &info_q SCS_FCONE SCS_FCONE);',
-  expect = 1L, label = "M5o", file = "aa.c"
+  expect = 1L, label = "M3o", file = "aa.c"
 )
-## Guard: as for cones.c, every prototype and call of these five routines
-## must now pass the lengths.
-n_calls <- sum(vapply(c("BLAS(gemv)", "BLAS(getrs)", "BLAS(trsv)", "BLAS(trmv)", "BLAS(ormqr)"),
-                      function(fn) count_fixed(aa, fn), integer(1)))
-n_done <- count_fixed(aa, "SCS_FCLEN);") + count_fixed(aa, "SCS_FCONE);")
-if (n_calls != n_done) {
-  stop("DRIFT [M5]: ", n_calls, " prototypes/calls of dgemv/dgetrs/dtrsv/dtrmv/dormqr ",
-       "in aa.c but ", n_done, " pass hidden lengths")
-}
+check_fclen(aa, c("BLAS(gemv)", "BLAS(getrs)", "BLAS(trsv)", "BLAS(trmv)", "BLAS(ormqr)"),
+            "M3", "aa.c")
 write_mod(aa, "src/aa.c")
+
+## Guard: nothing the package runs uses linsys/eigcg.c -------------------------
+## It is compiled without LAPACK (M1c), which switches it off. If the core or
+## the direct solver starts to use it, drop M1c and give its calls of dsyev and
+## dgemm the hidden lengths instead.
+uses_eigcg <- function(path) any(grepl("SCS(eigcg_", readLines(path, warn = FALSE), fixed = TRUE))
+direct <- c(Sys.glob(file.path(scs_root, "src", "*.c")),
+            Sys.glob(file.path(scs_root, "linsys", "cpu", "direct", "*.[ch]")),
+            file.path(scs_root, "linsys", c("scs_matrix.c", "csparse.c")))
+if (any(hits <- vapply(direct, uses_eigcg, NA))) {
+  stop("DRIFT [guard]: linsys/eigcg.c is now used by ", paste(direct[hits], collapse = ", "))
+}
 
 ## Guard: no bare printf in any file the static archive compiles -------------
 ## (output must go through scs_printf, which is Rprintf under R_LANG)

@@ -1,5 +1,5 @@
 /*
- * R binding for the bundled SCS library (src/scs, upstream tag 3.3.1).
+ * R binding for the bundled SCS library (src/scs, upstream tag 3.4.0).
  *
  * Entry points (registered in init.c):
  *   scsr(data, cone, params)  solve one problem, return list(x, y, s, info)

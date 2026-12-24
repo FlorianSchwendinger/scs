@@ -97,9 +97,13 @@ describe.
 \code{accepted_accel_steps}, \code{aa_stats}, \code{lin_sys_time},
 \code{cone_time} and \code{accel_time} (milliseconds).
 \code{status_val} is the SCS exit flag: \code{1} solved, \code{2} solved
-inaccurately, \code{-1} unbounded, \code{-2} infeasible, \code{-4} failed,
+inaccurately, \code{-1} unbounded, \code{-2} infeasible, \code{-3}
+indeterminate (limit reached without a usable estimate), \code{-4} failed,
 \code{-5} interrupted, \code{-6} unbounded inaccurately, \code{-7}
-infeasible inaccurately. \code{aa_stats} is a list of Anderson
+infeasible inaccurately. With \code{-3} and \code{-4} the solution is
+\code{NaN}. \code{comp_slack} is \eqn{|s^T y|} of the returned \code{s}
+and \code{y}, and \code{NaN} for a certificate of infeasibility or
+unboundedness. \code{aa_stats} is a list of Anderson
 acceleration diagnostics: \code{iter}, \code{n_accept},
 \code{n_reject_lapack}, \code{n_reject_rank0}, \code{n_reject_nonfinite},
 \code{n_reject_weight_cap}, \code{n_safeguard_reject}, \code{last_rank},

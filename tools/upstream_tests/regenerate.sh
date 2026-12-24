@@ -24,7 +24,7 @@ OUT=$ROOT/inst/tinytest/problem_results
 echo "== 1. copy of the bundled sources with src/scs_mods applied (as src/Makevars does) =="
 rm -rf "$BUILD"; mkdir -p "$BUILD/src"
 cp -R src/scs "$TREE" && rm -rf "$TREE/.git"
-cp -f src/scs_mods/scs.mk "$TREE/" && cp -f src/scs_mods/cones.c "$TREE/src/" || exit 1
+cp -f src/scs_mods/scs.mk "$TREE/" && cp -f src/scs_mods/cones.c src/scs_mods/aa.c "$TREE/src/" || exit 1
 
 echo "== 2. libscsdir.a with the package's flags =="
 CC=$(R CMD config CC)
