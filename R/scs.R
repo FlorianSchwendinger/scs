@@ -89,7 +89,9 @@
 #' indeterminate (limit reached without a usable estimate), \code{-4} failed,
 #' \code{-5} interrupted, \code{-6} unbounded inaccurately, \code{-7}
 #' infeasible inaccurately. With \code{-3} and \code{-4} the solution is
-#' \code{NaN}. \code{aa_stats} is a list of Anderson
+#' \code{NaN}. \code{comp_slack} is \eqn{|s^T y|} of the returned \code{s}
+#' and \code{y}, and \code{NaN} for a certificate of infeasibility or
+#' unboundedness. \code{aa_stats} is a list of Anderson
 #' acceleration diagnostics: \code{iter}, \code{n_accept},
 #' \code{n_reject_lapack}, \code{n_reject_rank0}, \code{n_reject_nonfinite},
 #' \code{n_reject_weight_cap}, \code{n_safeguard_reject}, \code{last_rank},
